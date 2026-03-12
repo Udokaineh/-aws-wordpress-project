@@ -1,0 +1,100 @@
+# =============================================================================
+# docker-compose.yml
+# Purpose: Defines and connects the two containers that make up this app:
+#          1. MySQL  — the database
+#          2. WordPress — the web application
+#
+# Usage (once provision.sh has been run on EC2):
+#   nano .env                   # fill in real passwords
+#   docker compose up -d        # start both containers in the background
+#   docker compose down         # stop and remove containers
+#   docker compose logs -f      # watch live logs from both containers
+# =============================================================================
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # SERVICE 1: MySQL
+  # This is the database that WordPress stores all its content in —
+  # posts, pages, users, settings, everything.
+  #
+  # We use the official MySQL 8.0 image from Docker Hub.
+  # ---------------------------------------------------------------------------
+  mysql:
+    image: mysql:8.0
+    container_name: mysql
+
+    # Restart policy: if the container crashes or the EC2 instance reboots,
+    # Docker will automatically start this container again.
+    restart: unless-stopped
+
+    # Environment variables pulled from the .env file.
+    # The ${} syntax tells Docker Compose to read the value from .env.
+    # MySQL reads these on first startup to create the database and user.
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+
+    # Volume mapping: left side is the host path (our EBS volume),
+    # right side is where MySQL stores its data inside the container.
+    # This means all database data is written to the EBS volume,
+    # not inside the container — so it survives container restarts.
+    volumes:
+      - /mnt/mysql-data:/var/lib/mysql
+
+    # Connect this service to our custom network (defined at the bottom).
+    # Services on the same network can reach each other by service name.
+    networks:
+      - wordpress-network
+
+
+  # ---------------------------------------------------------------------------
+  # SERVICE 2: WordPress
+  # This is the web application users interact with in their browser.
+  # It connects to MySQL to read and write content.
+  #
+  # We use the official WordPress image (latest stable version).
+  # ---------------------------------------------------------------------------
+  wordpress:
+    image: wordpress:latest
+    container_name: wordpress
+
+    # WordPress depends on MySQL being ready before it starts.
+    # This tells Docker Compose to start mysql first.
+    depends_on:
+      - mysql
+
+    restart: unless-stopped
+
+    # Port mapping: left side is the EC2 host port, right side is the
+    # container's internal port. Traffic hitting port 80 on the EC2 instance
+    # gets forwarded into the WordPress container on port 80.
+    ports:
+      - "80:80"
+
+    # Environment variables for WordPress pulled from the .env file.
+    # These tell WordPress how to connect to the MySQL container.
+    # WORDPRESS_DB_HOST uses the MySQL service name — Docker's internal
+    # DNS resolves "mysql" to the MySQL container's IP automatically.
+    environment:
+      WORDPRESS_DB_HOST: ${WORDPRESS_DB_HOST}
+      WORDPRESS_DB_NAME: ${WORDPRESS_DB_NAME}
+      WORDPRESS_DB_USER: ${WORDPRESS_DB_USER}
+      WORDPRESS_DB_PASSWORD: ${WORDPRESS_DB_PASSWORD}
+
+    networks:
+      - wordpress-network
+
+
+# -----------------------------------------------------------------------------
+# NETWORKS
+# We define a custom bridge network so both containers can communicate
+# using service names (e.g. "mysql") instead of IP addresses.
+# Only containers on this network can talk to each other — MySQL is not
+# exposed to the internet, only WordPress is (via port 80).
+# -----------------------------------------------------------------------------
+networks:
+  wordpress-network:
+    driver: bridge
